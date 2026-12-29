@@ -1230,6 +1230,22 @@ async function fetchCsv(url) {
   }
 }
 
+/* Lee en vivo por Apps Script; si falla, usa el CSV publicado (puede estar atrasado). */
+async function leerHoja(clave) {
+  if (GAS_URL && clave !== 'usuario') {
+    try {
+      const res = await fetch(GAS_URL + '?hoja=' + clave + '&t=' + Date.now(), { cache: 'no-store' });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error);
+      return Papa.parse(Papa.unparse(json.filas), { header: true, skipEmptyLines: true }).data;
+    } catch (e) {
+      console.warn('Lectura en vivo falló (' + clave + '), se usa el CSV publicado:', e);
+      errorLectura = 'Lectura en vivo falló; los datos pueden estar atrasados';
+    }
+  }
+  return fetchCsv(SHEET_URLS[clave]);
+}
+
 // Códigos como texto y clasificación de ubicaciones.
 // Altura (solo números): 1-2 rack, 3-4 posición, 5-6 nivel. Anaquel: primera letra.
 function prepararFila(r) {
@@ -1254,7 +1270,7 @@ async function loadAllData() {
   if (icon) icon.classList.add('spin');
   const claves = ['usuario','ubicaciones','data','manual','maestra','detalle'];
   errorLectura = '';
-  const res = await Promise.all(claves.map(k => fetchCsv(SHEET_URLS[k])));
+  const res = await Promise.all(claves.map(leerHoja));
   DB = { usuario: [], saldo: [], venta: [] };
   claves.forEach((k, n) => DB[k] = res[n].map(prepararFila));
   document.getElementById('globalStatus').classList.add('hidden');
@@ -2026,6 +2042,8 @@ function obtenerDetalleUbicacionesCodigo(codBpcs, codCliente) {
   return [...filasDetalle, ...filasManual];
 }
 
+const fondoEstado = d => d === null || d === undefined ? '' : ` style="background:${d === 0 ? '#EAF6EC' : d > 0 ? '#FFF8DC' : '#FDECEC'}"`;
+
 function renderSaldoSubtablaHtml(codBpcs, codCliente, colspan) {
   const filas = obtenerDetalleUbicacionesCodigo(codBpcs, codCliente);
   if (filas.length === 0) {
@@ -2037,7 +2055,7 @@ function renderSaldoSubtablaHtml(codBpcs, codCliente, colspan) {
       : '<span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant ml-1.5 align-middle">Detalle</span>';
     const diffTxt = f.diferencia === null ? '-' : (f.diferencia > 0 ? '+' + f.diferencia.toLocaleString('es-PE') : f.diferencia.toLocaleString('es-PE'));
     const diffCls = f.diferencia === null ? 'text-on-surface-variant' : f.diferencia === 0 ? '' : (f.diferencia > 0 ? 'text-[#A86612]' : 'text-error');
-    return `<tr class="border-b border-surface-variant/70">
+    return `<tr class="border-b border-surface-variant/70"${fondoEstado(f.diferencia)}>
       <td class="py-1.5 px-3 font-data whitespace-nowrap">${f.ubicacion}${badge}</td>
       <td class="py-1.5 px-3 font-data whitespace-nowrap">${f.codigo}</td>
       <td class="py-1.5 px-3 truncate max-w-xs" title="${f.descripcionDeMaestra ? 'Descripción obtenida de la Maestra (no venía en el registro original)' : ''}">${f.descripcion || '-'}${f.descripcionDeMaestra ? ' <span class="text-[9px] italic text-on-surface-variant">(Maestra)</span>' : ''}</td>
@@ -2430,7 +2448,7 @@ function renderSaldoDetailTable() {
       : `<span class="text-on-surface-variant text-[11px]">-</span>`;
     const checked = saldoSelected.has(r.codBpcs) ? 'checked' : '';
     const expandido = saldoExpandido.has(r.codBpcs);
-    const filaPrincipal = `<tr class="border-b border-surface-variant hover:bg-surface-container-low">
+    const filaPrincipal = `<tr class="border-b border-surface-variant"${fondoEstado(r.estatus === 'PENDIENTE' ? null : r.diferencia)}>
       <td class="py-2 pl-3 pr-1"><input type="checkbox" data-saldorow="${r.codBpcs}" class="saldo-row-check rounded border-outline-variant" ${checked}></td>
       <td class="py-2 pl-1 pr-1 text-center"><button type="button" data-saldo-toggle="${r.codBpcs}" class="saldo-toggle-btn text-on-surface-variant hover:text-primary" title="Ver ubicaciones inventariadas"><span class="material-symbols-outlined text-[18px] inline-block transition-transform ${expandido ? 'rotate-90' : ''}">chevron_right</span></button></td>
       <td class="py-2 px-3 font-data font-semibold text-primary">${r.codBpcs}</td>
@@ -4135,7 +4153,7 @@ loadAllData();
   function lineas(c) {
     const fila = (origen, r) => {
       const d = origen === 'DATA' && contado(r.CANTIDAD) ? num(r.CANTIDAD) - num(r.SALDO) : null;
-      return `<tr class="border-t border-surface-variant">${[origen, r.UBICACION || r['UBICACIÓN'] || '-', r.LOTE || '-', origen === 'DATA' ? fmt(num(r.SALDO)) : '-', contado(r.CANTIDAD) ? fmt(num(r.CANTIDAD)) : 'Pendiente', d === null ? '-' : (d > 0 ? '+' : '') + d].map(v => `<td class="p-1.5 font-data">${esc(v)}</td>`).join('')}</tr>`;
+      return `<tr class="border-t border-surface-variant"${fondoEstado(d)}>${[origen, r.UBICACION || r['UBICACIÓN'] || '-', r.LOTE || '-', origen === 'DATA' ? fmt(num(r.SALDO)) : '-', contado(r.CANTIDAD) ? fmt(num(r.CANTIDAD)) : 'Pendiente', d === null ? '-' : (d > 0 ? '+' : '') + d].map(v => `<td class="p-1.5 font-data">${esc(v)}</td>`).join('')}</tr>`;
     };
     return `<tr><td colspan="10" class="p-3 bg-surface-container-low"><table class="w-full text-xs"><tr class="text-left">${['Origen','Ubicación','Lote','Saldo','Conteo','Diferencia'].map(t => `<td class="p-1.5 font-semibold">${t}</td>`).join('')}</tr>${c.data.map(r => fila('DATA', r)).join('')}${c.manual.map(r => fila('HOJA MANUAL', r)).join('')}</table><button type="button" class="pc-tras underline text-xs mt-2" data-cod="${esc(c.codigo)}">${traslados.has(c.codigo) ? 'Ocultar' : 'Armar'} traslado TRFMAS</button></td></tr>`
       + (traslados.has(c.codigo) ? renderResumenSubtablaHtml(c.codigo, '', 9) : '');
@@ -4143,7 +4161,7 @@ loadAllData();
 
   function pintarDetalle() {
     const lista = filtrados();
-    $('pcBody').innerHTML = lista.slice(0, 300).map(c => `<tr class="border-t border-surface-variant cursor-pointer pc-cod" data-cod="${esc(c.codigo)}">
+    $('pcBody').innerHTML = lista.slice(0, 300).map(c => `<tr class="border-t border-surface-variant cursor-pointer pc-cod" data-cod="${esc(c.codigo)}"${fondoEstado({ Conforme: 0, Sobrante: 1, Faltante: -1 }[c.est])}>
       <td class="p-2"><input type="checkbox" class="pc-sel" data-cod="${esc(c.codigo)}" ${marcados.has(c.codigo) ? 'checked' : ''}></td>
       <td class="p-2 font-data font-semibold whitespace-nowrap">${abiertos.has(c.codigo) ? '▼' : '▶'} ${esc(c.codigo)}</td><td class="p-2">${esc(c.desc)}</td><td class="p-2 font-data">${esc(c.ean)}</td>
       ${[c.ubics.length, c.ubPend, c.unid, c.inv, c.falta].map(v => `<td class="p-2 font-data">${fmt(v)}</td>`).join('')}<td class="p-2">${c.est}</td></tr>${abiertos.has(c.codigo) ? lineas(c) : ''}`).join('');
@@ -4311,11 +4329,11 @@ window.registrarMovimientos = async function (tipo, movs) {
     const m = new Map();
     const linea = r => {
       const k = [r.CODIGO, ubic(r), lote(r)].join('|');
-      if (!m.has(k)) m.set(k, { codigo: r.CODIGO, ubic: ubic(r), lote: lote(r), expira: r.EXPIRA || '', id: r.ID_DATA || '', saldo: 0, cont: 0, contada: false });
+      if (!m.has(k)) m.set(k, { codigo: r.CODIGO, ubic: ubic(r), lote: lote(r), expira: r.EXPIRA || '', ean: r.EAN13 || '', id: r.ID_DATA || '', saldo: 0, cont: 0, contada: false });
       return m.get(k);
     };
     (DB.data || []).filter(r => r.CODIGO && hay(r.CANTIDAD)).forEach(r => { const x = linea(r); x.saldo += n(r.SALDO); x.cont += n(r.CANTIDAD); x.contada = true; });
-    (DB.manual || []).filter(r => r.CODIGO && hay(r.CANTIDAD)).forEach(r => { const x = linea(r); x.cont += n(r.CANTIDAD); x.expira = x.expira || r.EXPIRA || ''; });
+    (DB.manual || []).filter(r => r.CODIGO && hay(r.CANTIDAD)).forEach(r => { const x = linea(r); x.ean = x.ean || r.EAN13 || ''; x.cont += n(r.CANTIDAD); x.expira = x.expira || r.EXPIRA || ''; });
     const todas = [...m.values()].map(x => ({ ...x, dif: Math.round(x.cont - x.saldo) })).filter(x => x.dif);
     const falt = todas.filter(x => x.dif < 0).map(x => ({ ...x, resta: -x.dif }));
     const sobr = todas.filter(x => x.dif > 0).map(x => ({ ...x, resta: x.dif }));
@@ -4332,6 +4350,11 @@ window.registrarMovimientos = async function (tipo, movs) {
     const trf = parear(true), aj = parear(false);
     return { todas, trf, aj, falt };
   }
+  const eanDe = x => x.ean || ((DB.maestra || []).find(r => (r.CODIGO || r.CODICE) === x.codigo) || {}).EAN13 || '';
+  function usos(c, x) {
+    const k = [x.codigo, x.ubic, x.lote].join('|'), es = y => [y.codigo, y.ubic, y.lote].join('|') === k;
+    return [c.trf.some(p => es(p.f) || es(p.s)) && 'TRFMAS', c.aj.some(p => es(p.f)) && 'SIGTRA', c.aj.some(p => es(p.s)) && 'SIWTRA'].filter(Boolean).join(' + ') || 'Sin cruce';
+  }
   window.restoFaltantes = () => cruzar().falt.filter(f => f.resta > 0 && f.id)
     .map(f => ({ r: { CODIGO: f.codigo, 'LOTE BPCS': f.lote, UBICACION: f.ubic, ID_DATA: f.id }, qty: f.resta }));
 
@@ -4342,7 +4365,7 @@ window.registrarMovimientos = async function (tipo, movs) {
   const btn = 'border border-outline-variant rounded-lg px-3 py-1.5 text-sm font-semibold';
   caja.innerHTML = `<h3 class="text-sm mb-3">Códigos con Faltante y/o Sobrante</h3>
     <div id="alBotones" class="flex flex-wrap gap-2 mb-3">${['TRFMAS', 'SIGTRA', 'SIWTRA'].map(t => `<button type="button" class="${btn}" data-al="${t}">${t}</button>`).join('')}</div>
-    <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr><th class="p-2"><input type="checkbox" id="alTodos" title="Seleccionar todo"></th>${['Código', 'Lote BPCS', 'Ubicación', 'Saldo', 'Contado', 'Diferencia'].map(t => `<th class="p-2 text-left">${t}</th>`).join('')}</tr></thead><tbody id="alBody"></tbody></table></div>`;
+    <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr><th class="p-2"><input type="checkbox" id="alTodos" title="Seleccionar todo"></th>${['Código', 'EAN', 'Lote BPCS', 'Ubicación', 'Saldo', 'Contado', 'Diferencia', 'Uso'].map(t => `<th class="p-2 text-left">${t}</th>`).join('')}</tr></thead><tbody id="alBody"></tbody></table></div>`;
   sub.appendChild(caja);
   const faltantes = [...document.querySelectorAll('#pcBarra button')].find(b => b.textContent === 'TRFMAS faltantes');
   if (faltantes) caja.querySelector('#alBotones').appendChild(faltantes);
@@ -4361,10 +4384,10 @@ window.registrarMovimientos = async function (tipo, movs) {
     pintar();
   });
   function pintar() {
-    const { todas } = cruzar();
+    const c = cruzar(), { todas } = c;
     caja.querySelector('#alBody').innerHTML = todas.sort((a, b) => a.codigo.localeCompare(b.codigo)).map(x =>
-      `<tr class="border-t border-surface-variant"><td class="p-2"><input type="checkbox" class="al-cod" data-cod="${esc(x.codigo)}" ${elegidos.has(x.codigo) ? 'checked' : ''}></td>${[x.codigo, x.lote || 'Sin lote', x.ubic, x.saldo, x.cont, (x.dif > 0 ? '+' : '') + x.dif].map(v => `<td class="p-2 font-data">${esc(v)}</td>`).join('')}</tr>`).join('')
-      || '<tr><td colspan="7" class="p-2">Sin faltantes ni sobrantes.</td></tr>';
+      `<tr class="border-t border-surface-variant"${fondoEstado(x.dif)}><td class="p-2"><input type="checkbox" class="al-cod" data-cod="${esc(x.codigo)}" ${elegidos.has(x.codigo) ? 'checked' : ''}></td>${[x.codigo, eanDe(x), x.lote || 'Sin lote', x.ubic, x.saldo, x.cont, (x.dif > 0 ? '+' : '') + x.dif, usos(c, x)].map(v => `<td class="p-2 font-data">${esc(v)}</td>`).join('')}</tr>`).join('')
+      || '<tr><td colspan="9" class="p-2">Sin faltantes ni sobrantes.</td></tr>';
   }
 
   const dlg = document.createElement('dialog');
@@ -4379,8 +4402,8 @@ window.registrarMovimientos = async function (tipo, movs) {
     const wh = (i, lado) => `<input class="al-wh border rounded px-1 w-12" data-i="${i}" data-l="${lado}" value="${esc(almacen[pares[i].id + lado] || 'PG')}">`;
     dlg.innerHTML = `<h3 class="text-base mb-2">${tipo}</h3>
       ${tipo === 'TRFMAS' ? '' : `<label class="text-xs">RCCMT <input id="alCom" class="border rounded px-2 py-1 w-72" value="${esc(comentario)}"></label>`}
-      <div style="max-height:55vh;overflow:auto" class="my-2"><table class="w-full text-xs"><tr class="text-left">${['', 'Código', 'Retira lote', 'Almacén', 'Ubicación', 'Ingresa lote', 'Almacén', 'Ubicación', 'Cantidad'].map(t => `<th class="p-1">${t}</th>`).join('')}</tr>
-      ${pares.map((p, i) => `<tr><td class="p-1"><input type="checkbox" class="al-sel" value="${i}" ${fuera.has(p.id) ? '' : 'checked'}></td><td>${esc(p.f.codigo)}</td><td>${esc(p.f.lote)}</td><td>${wh(i, 'f')}</td><td>${esc(p.f.ubic)}</td><td>${esc(p.s.lote)}</td><td>${wh(i, 's')}</td><td>${esc(p.s.ubic)}</td><td>${p.q}</td></tr>`).join('')}</table></div>
+      <div style="max-height:55vh;overflow:auto" class="my-2"><table class="w-full text-xs"><tr class="text-left">${['', 'Código', 'EAN', 'Retira lote', 'Almacén', 'Ubicación', 'Ingresa lote', 'Almacén', 'Ubicación', 'Cantidad'].map(t => `<th class="p-1">${t}</th>`).join('')}</tr>
+      ${pares.map((p, i) => `<tr><td class="p-1"><input type="checkbox" class="al-sel" value="${i}" ${fuera.has(p.id) ? '' : 'checked'}></td><td>${esc(p.f.codigo)}</td><td>${esc(eanDe(p.f))}</td><td>${esc(p.f.lote)}</td><td>${wh(i, 'f')}</td><td>${esc(p.f.ubic)}</td><td>${esc(p.s.lote)}</td><td>${wh(i, 's')}</td><td>${esc(p.s.ubic)}</td><td>${p.q}</td></tr>`).join('')}</table></div>
       <div class="flex gap-2 justify-end"><button type="button" id="alCerrar" class="${btn}">Cerrar</button><button type="button" id="alBajar" class="${btn}">Descargar ${tipo}</button></div>`;
     dlg.querySelectorAll('.al-wh').forEach(e => e.onchange = () => almacen[pares[e.dataset.i].id + e.dataset.l] = e.value.trim().toUpperCase());
     dlg.querySelectorAll('.al-sel').forEach(e => e.onchange = () => e.checked ? fuera.delete(pares[e.value].id) : fuera.add(pares[e.value].id));
