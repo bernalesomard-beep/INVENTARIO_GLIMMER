@@ -4045,7 +4045,7 @@ loadAllData();
       <h3 class="text-sm mb-2">Detalle por código</h3>
       <div id="pcBarra" class="flex flex-wrap gap-2 mb-3">
         <input id="pcBuscar" class="border border-outline-variant rounded-lg px-3 py-1.5 text-sm" placeholder="Código, descripción, EAN o ubicación">
-        <select id="pcFiltro" class="border border-outline-variant rounded-lg px-3 py-1.5 text-sm"><option value="">Todos los estatus</option><option>Conforme</option><option>Faltante</option><option>Sobrante</option><option>Pendiente</option></select>
+        <span id="pcFiltro" title="Sin marcar = todos los estatus" class="flex flex-wrap items-center gap-3 border border-outline-variant rounded-lg px-3 py-1.5 text-sm"><label class="flex items-center gap-1"><input type="checkbox" value="Conforme"> Conforme</label><label class="flex items-center gap-1"><input type="checkbox" value="Faltante"> Faltante</label><label class="flex items-center gap-1"><input type="checkbox" value="Sobrante"> Sobrante</label><label class="flex items-center gap-1"><input type="checkbox" value="Pendiente"> Pendiente</label></span>
         <button id="pcExportar" type="button" class="border border-outline-variant rounded-lg px-3 py-1.5 text-sm">Exportar a Excel</button>
       </div>
       <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr><th class="p-2"><input type="checkbox" id="pcTodos" title="Seleccionar todo"></th>${['Código','Descripción','EAN','Total ubic.','Ubic. pend.','Unidades','Inventariado','Pendiente','Estatus'].map(t => `<th class="p-2 text-left">${t}</th>`).join('')}</tr></thead><tbody id="pcBody"></tbody></table></div>
@@ -4146,8 +4146,8 @@ loadAllData();
   }
 
   function filtrados() {
-    const q = $('pcBuscar').value.trim().toLowerCase(), e = $('pcFiltro').value;
-    return codigos.filter(c => (!e || c.est === e) && (!q || [c.codigo, c.desc, c.ean, ...c.ubics].join(' ').toLowerCase().includes(q)));
+    const q = $('pcBuscar').value.trim().toLowerCase(), e = [...$('pcFiltro').querySelectorAll('input:checked')].map(i => i.value);
+    return codigos.filter(c => (!e.length || e.includes(c.est)) && (!q || [c.codigo, c.desc, c.ean, ...c.ubics].join(' ').toLowerCase().includes(q)));
   }
 
   function lineas(c) {
@@ -4165,6 +4165,9 @@ loadAllData();
       <td class="p-2"><input type="checkbox" class="pc-sel" data-cod="${esc(c.codigo)}" ${marcados.has(c.codigo) ? 'checked' : ''}></td>
       <td class="p-2 font-data font-semibold whitespace-nowrap">${abiertos.has(c.codigo) ? '▼' : '▶'} ${esc(c.codigo)}</td><td class="p-2">${esc(c.desc)}</td><td class="p-2 font-data">${esc(c.ean)}</td>
       ${[c.ubics.length, c.ubPend, c.unid, c.inv, c.falta].map(v => `<td class="p-2 font-data">${fmt(v)}</td>`).join('')}<td class="p-2">${c.est}</td></tr>${abiertos.has(c.codigo) ? lineas(c) : ''}`).join('');
+    const sel = lista.filter(c => marcados.has(c.codigo)).length;
+    $('pcExportar').textContent = sel ? `Descargar ${sel} marcados (.xls)` : `Descargar ${lista.length} códigos (.xls)`;
+    $('pcTodos').checked = !!lista.length && sel === lista.length;
     $('pcPie').textContent = `Mostrando ${Math.min(300, lista.length)} de ${lista.length} códigos`;
   }
 
@@ -4192,9 +4195,9 @@ loadAllData();
   });
   $('pcBuscar').addEventListener('input', pintarDetalle);
   $('pcFiltro').addEventListener('change', pintarDetalle);
-  $('pcExportar').textContent = 'Descargar detalle (.xls)';
   $('pcExportar').addEventListener('click', () => {
-    const lista = filtrados().filter(c => !marcados.size || marcados.has(c.codigo));
+    const vistos = filtrados(), elegidos = vistos.filter(c => marcados.has(c.codigo));
+    const lista = elegidos.length ? elegidos : vistos;
     const resumen = lista.map(c => ({ CODIGO: c.codigo, DESCRIPCION: c.desc, EAN: String(c.ean), TOTAL_UBICACIONES: c.ubics.length, UBIC_PENDIENTES: c.ubPend, UNIDADES: c.unid, INVENTARIADO: c.inv, PENDIENTE: c.falta, ESTATUS: c.est }));
     const lineas = lista.flatMap(c => [...c.data.map(r => ['DATA', r]), ...c.manual.map(r => ['HOJA MANUAL', r])].map(([origen, r]) => ({
       ORIGEN: origen, CODIGO: c.codigo, DESCRIPCION: c.desc, UBICACION: r.UBICACION || r['UBICACIÓN'] || '', LOTE_BPCS: r['LOTE BPCS'] || '', LOTE: r.LOTE || '',
